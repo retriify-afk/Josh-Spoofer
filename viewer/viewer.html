@@ -1,0 +1,255 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Animation preview</title>
+<style>
+:root { --bg: #16171d; --card: #1f2129; --border: #2c2f3a; --text: #eceef4; --dim: #8d92a5; --accent: #5b5ff0; }
+html, body { margin: 0; height: 100%; background: var(--card); color: var(--text); font: 13px 'Segoe UI', sans-serif; overflow: hidden; }
+* { box-sizing: border-box; }
+.wrap { display: flex; flex-direction: column; height: 100%; }
+.stage { position: relative; flex: 1; min-height: 120px; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
+canvas:active { cursor: grabbing; }
+.overlay { position: absolute; left: 10px; top: 8px; right: 10px; display: flex; justify-content: space-between; gap: 8px; pointer-events: none; }
+.overlay b { font-size: 14px; }
+.overlay span { color: var(--dim); }
+.msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--dim); padding: 20px; text-align: center; }
+.views { position: absolute; right: 8px; bottom: 8px; display: flex; gap: 4px; }
+button { font: 600 12px 'Segoe UI'; padding: 5px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--card); color: var(--text); cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button.main { background: var(--accent); border-color: var(--accent); color: #fff; min-width: 64px; }
+.bar { padding: 8px 10px; border-top: 1px solid var(--border); display: flex; gap: 8px; align-items: center; }
+#scrub { flex: 1; accent-color: var(--accent); min-width: 60px; }
+.time { font: 12px Consolas, monospace; color: var(--dim); white-space: nowrap; }
+select { font: 12px 'Segoe UI'; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 4px; }
+</style></head>
+<body><div class="wrap">
+  <div class="stage">
+    <canvas id="cv"></canvas>
+    <div class="overlay"><b id="name"></b><span id="info"></span></div>
+    <div class="msg" id="msg">Click an animation in the Activity table to preview it.</div>
+    <div class="views">
+      <button data-v="front">Front</button><button data-v="side">Side</button><button data-v="top">Top</button><button data-v="iso">3/4</button>
+    </div>
+  </div>
+  <div class="bar">
+    <button id="play" class="main">Pause</button>
+    <button id="back" title="Back one frame (Left arrow)">&#9664;</button>
+    <button id="fwd" title="Forward one frame (Right arrow)">&#9654;</button>
+    <input id="scrub" type="range" min="0" max="1" step="0.001" value="0" aria-label="Time">
+    <span class="time" id="time">0.000 s</span>
+    <select id="speed" aria-label="Speed"><option value="0.1">0.1x</option><option value="0.25">0.25x</option><option value="0.5">0.5x</option><option value="1" selected>1x</option></select>
+  </div>
+</div>
+<script src="three.min.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const V3 = THREE.Vector3, Q = THREE.Quaternion, M4 = THREE.Matrix4;
+
+// ---------- rigs: Motor6D C0/C1 as [x,y,z, 3x3 row-major], sizes in studs ----------
+const R6_ROOT = [0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 1, 0];
+const R6 = {
+  motors: [
+    ["HumanoidRootPart", "Torso", R6_ROOT, R6_ROOT],
+    ["Torso", "Head", [0, 1, 0, -1, 0, 0, 0, 0, 1, 0, 1, 0], [0, -0.5, 0, -1, 0, 0, 0, 0, 1, 0, 1, 0]],
+    ["Torso", "Right Arm", [1, 0.5, 0, 0, 0, 1, 0, 1, 0, -1, 0, 0], [-0.5, 0.5, 0, 0, 0, 1, 0, 1, 0, -1, 0, 0]],
+    ["Torso", "Left Arm", [-1, 0.5, 0, 0, 0, -1, 0, 1, 0, 1, 0, 0], [0.5, 0.5, 0, 0, 0, -1, 0, 1, 0, 1, 0, 0]],
+    ["Torso", "Right Leg", [1, -1, 0, 0, 0, 1, 0, 1, 0, -1, 0, 0], [0.5, 1, 0, 0, 0, 1, 0, 1, 0, -1, 0, 0]],
+    ["Torso", "Left Leg", [-1, -1, 0, 0, 0, -1, 0, 1, 0, 1, 0, 0], [-0.5, 1, 0, 0, 0, -1, 0, 1, 0, 1, 0, 0]],
+  ],
+  size: { Torso: [2, 2, 1], Head: [1.2, 1.2, 1.2], "Right Arm": [1, 2, 1], "Left Arm": [1, 2, 1], "Right Leg": [1, 2, 1], "Left Leg": [1, 2, 1] },
+  shirt: ["Torso"], pants: ["Right Leg", "Left Leg"],
+};
+// from Studio's own content/avatar/characterR15.rbxm (block R15)
+const T = (x, y, z) => [x, y, z, 1, 0, 0, 0, 1, 0, 0, 0, 1];
+const R15 = {
+  motors: [
+    ["HumanoidRootPart", "LowerTorso", T(0, -0.35, 0), T(0, -0.2, 0)],
+    ["LowerTorso", "UpperTorso", T(0, 0.2, 0), T(0, -0.8, 0)],
+    ["UpperTorso", "Head", T(0, 0.8, 0), T(0, -0.5, 0)],
+    ["UpperTorso", "RightUpperArm", T(1, 0.563, 0), T(-0.5, 0.3943, 0)],
+    ["RightUpperArm", "RightLowerArm", T(0, -0.3342, 0), T(0, 0.2586, 0)],
+    ["RightLowerArm", "RightHand", T(0, -0.5009, 0), T(0, 0.125, 0)],
+    ["UpperTorso", "LeftUpperArm", T(-1, 0.563, 0), T(0.5, 0.3943, 0)],
+    ["LeftUpperArm", "LeftLowerArm", T(0, -0.3341, 0), T(0, 0.2587, 0)],
+    ["LeftLowerArm", "LeftHand", T(0, -0.5009, 0), T(0, 0.125, 0)],
+    ["LowerTorso", "RightUpperLeg", T(0.5, -0.2, 0), T(0, 0.4208, 0)],
+    ["RightUpperLeg", "RightLowerLeg", T(0, -0.4009, 0), T(0, 0.3792, 0)],
+    ["RightLowerLeg", "RightFoot", T(0, -0.5472, 0), T(0, 0.1019, 0)],
+    ["LowerTorso", "LeftUpperLeg", T(-0.5, -0.2, 0), T(0, 0.4208, 0)],
+    ["LeftUpperLeg", "LeftLowerLeg", T(0, -0.4011, 0), T(0, 0.379, 0)],
+    ["LeftLowerLeg", "LeftFoot", T(0, -0.5472, 0), T(0, 0.1019, 0)],
+  ],
+  size: { LowerTorso: [2, 0.4, 1], UpperTorso: [2, 1.6, 1], Head: [1.2, 1.2, 1.2],
+    RightUpperArm: [1, 1.169, 1], RightLowerArm: [1, 1.052, 1], RightHand: [1, 0.3, 1],
+    LeftUpperArm: [1, 1.169, 1], LeftLowerArm: [1, 1.052, 1], LeftHand: [1, 0.3, 1],
+    RightUpperLeg: [1, 1.217, 1], RightLowerLeg: [1, 1.193, 1], RightFoot: [1, 0.3, 1],
+    LeftUpperLeg: [1, 1.217, 1], LeftLowerLeg: [1, 1.193, 1], LeftFoot: [1, 0.3, 1] },
+  shirt: ["LowerTorso", "UpperTorso"], pants: ["RightUpperLeg", "RightLowerLeg", "RightFoot", "LeftUpperLeg", "LeftLowerLeg", "LeftFoot"],
+};
+const cf = (a) => new M4().set(a[3], a[4], a[5], a[0], a[6], a[7], a[8], a[1], a[9], a[10], a[11], a[2], 0, 0, 0, 1);
+
+// ---------- Roblox pose easing ----------
+function ease(style, dir, k) {
+  if (style === "Constant") return 0;
+  if (style === "Linear") return k;
+  const fns = {
+    Cubic: (x) => x * x * x,
+    CubicV2: (x) => x * x * x,
+    Elastic: (x) => (x === 0 || x === 1) ? x : -Math.pow(2, 10 * x - 10) * Math.sin((x * 10 - 10.75) * (2 * Math.PI / 3)),
+    Bounce: (x) => 1 - bounceOut(1 - x),
+  };
+  const fin = fns[style] || ((x) => x);
+  // legacy Pose styles (Cubic, Elastic, Bounce) run In/Out the other way round from TweenService; CubicV2 fixed that
+  let d = dir;
+  if (style !== "CubicV2" && dir !== "InOut") d = dir === "In" ? "Out" : "In";
+  if (d === "In") return fin(k);
+  if (d === "Out") return 1 - fin(1 - k);
+  return k < 0.5 ? fin(2 * k) / 2 : 1 - fin(2 - 2 * k) / 2;
+}
+function bounceOut(x) {
+  const n = 7.5625, d = 2.75;
+  if (x < 1 / d) return n * x * x;
+  if (x < 2 / d) return n * (x -= 1.5 / d) * x + 0.75;
+  if (x < 2.5 / d) return n * (x -= 2.25 / d) * x + 0.9375;
+  return n * (x -= 2.625 / d) * x + 0.984375;
+}
+
+// ---------- scene ----------
+const canvas = $("cv"), renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+const scene = new THREE.Scene(), cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 400);
+const LIGHT = new V3(0.35, 0.85, -0.4).normalize();
+const vert = "varying vec3 vN; void main(){ vN=(modelMatrix*vec4(normal,0.0)).xyz; gl_Position=projectionMatrix*viewMatrix*modelMatrix*vec4(position,1.0); }";
+const frag = "uniform vec3 color; uniform vec3 light; varying vec3 vN; void main(){ float s=0.8+0.22*max(0.0,dot(normalize(vN),light)); gl_FragColor=vec4(min(color*s,vec3(1.0)),1.0); }";
+let INK = new THREE.Color("#eceef4");
+const SKIN = [0.92, 0.8, 0.67], SHIRT = [0.36, 0.51, 0.75], PANTS = [0.27, 0.29, 0.38];
+function makeBox(size, color, face) {
+  const g = new THREE.Group(); g.matrixAutoUpdate = false;
+  const geo = new THREE.BoxGeometry(size[0], size[1], size[2]);
+  g.add(new THREE.Mesh(geo, new THREE.ShaderMaterial({ uniforms: { color: { value: new THREE.Color().fromArray(color) }, light: { value: LIGHT } }, vertexShader: vert, fragmentShader: frag })));
+  g.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: 0x15161b })));
+  if (face) {  // eyes + mouth on the -Z (front) face
+    const im = new THREE.MeshBasicMaterial({ color: 0x15161b, side: THREE.DoubleSide }), hz = size[2] / 2 + 0.004;
+    for (const s of [-0.2, 0.2]) { const e = new THREE.Mesh(new THREE.CircleGeometry(1, 16), im); e.scale.set(0.06, 0.1, 1); e.position.set(s * size[0], 0.08 * size[1], -hz); g.add(e); }
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(0.3 * size[0], 0.035), im); m.position.set(0, -0.2 * size[1], -hz); g.add(m);
+  }
+  return g;
+}
+const grid = new THREE.GridHelper(40, 20, 0x76767c, 0x76767c); grid.material.transparent = true; grid.material.opacity = 0.3; scene.add(grid);
+const actor = new THREE.Group(); scene.add(actor);
+
+let rig = null, motors = [], boxes = {}, tracks = {}, clip = null, target = new V3();
+function buildRig(r) {
+  rig = r; actor.clear(); boxes = {};
+  motors = r.motors.map(([p0, p1, c0, c1]) => ({ key: p0 + ">" + p1, p0, p1, c0: cf(c0), c1inv: cf(c1).invert() }));
+  for (const n in r.size) {
+    const col = r.shirt.includes(n) ? SHIRT : r.pants.includes(n) ? PANTS : SKIN;
+    boxes[n] = makeBox(r.size[n], col, n === "Head"); actor.add(boxes[n]);
+  }
+  // rest pose -> floor height and camera target
+  const W = solve(-1); let lo = Infinity, hi = -Infinity;
+  for (const n in r.size) { const y = new V3().setFromMatrixPosition(W[n]).y, h = r.size[n][1] / 2; lo = Math.min(lo, y - h); hi = Math.max(hi, y + h); }
+  grid.position.y = lo; target.set(0, (lo + hi) / 2, 0);
+}
+
+const pa = new V3(), qa = new Q(), ONE = new V3(1, 1, 1);
+function sample(tr, t, out) {
+  const n = tr.length;
+  if (t <= tr[0].t) return out.compose(tr[0].p, tr[0].q, ONE);
+  if (t >= tr[n - 1].t) return out.compose(tr[n - 1].p, tr[n - 1].q, ONE);
+  let lo = 0, hi = n - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (tr[m].t <= t) lo = m; else hi = m; }
+  const a = tr[lo], b = tr[hi], k = ease(a.style, a.dir, (t - a.t) / (b.t - a.t || 1));
+  pa.copy(a.p).lerp(b.p, k); qa.copy(a.q).slerp(b.q, k);
+  return out.compose(pa, qa, ONE);
+}
+const tmp = new M4();
+function solve(t) {  // t < 0 = rest pose
+  const W = { HumanoidRootPart: new M4() };
+  let left = motors.slice(), guard = 0;
+  while (left.length && guard++ < 10) {
+    left = left.filter((m) => {
+      const par = W[m.p0]; if (!par) return true;
+      const tr = t >= 0 && tracks[m.key] ? sample(tracks[m.key], t, tmp) : tmp.identity();
+      W[m.p1] = par.clone().multiply(m.c0).multiply(tr).multiply(m.c1inv);
+      return false;
+    });
+  }
+  return W;
+}
+
+// ---------- camera ----------
+const VIEWS = { front: [0, 6], side: [90, 6], top: [0, 85], iso: [32, 14] };
+const view = { az: 32, el: 14, zoom: 1 };
+function aim() {
+  const w = canvas.clientWidth || 1, h = canvas.clientHeight || 1;
+  renderer.setSize(w, h, false);
+  const half = 3.6 / view.zoom, asp = w / h;
+  cam.left = -half * asp; cam.right = half * asp; cam.top = half; cam.bottom = -half; cam.updateProjectionMatrix();
+  const a = view.az * Math.PI / 180, e = view.el * Math.PI / 180;
+  const d = new V3(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e));  // az 0 = facing the character (it faces -Z)
+  cam.position.copy(target).addScaledVector(d, 80); cam.up.set(0, 1, 0); cam.lookAt(target);
+}
+let drag = null;
+canvas.addEventListener("pointerdown", (e) => { drag = { x: e.clientX, y: e.clientY, az: view.az, el: view.el }; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener("pointermove", (e) => { if (!drag) return; view.az = drag.az - (e.clientX - drag.x) * 0.4; view.el = Math.min(Math.max(drag.el + (e.clientY - drag.y) * 0.3, -10), 89); dirty = true; });
+canvas.addEventListener("pointerup", () => { drag = null; });
+canvas.addEventListener("wheel", (e) => { e.preventDefault(); view.zoom = Math.min(Math.max(view.zoom * Math.exp(-e.deltaY * 0.0015), 0.35), 5); dirty = true; }, { passive: false });
+document.querySelectorAll(".views button").forEach((b) => b.addEventListener("click", () => { [view.az, view.el] = VIEWS[b.dataset.v]; view.zoom = 1; dirty = true; }));
+
+// ---------- transport ----------
+let t = 0, speed = 1, playing = true, last = performance.now(), dirty = true;
+function setPlaying(on) { playing = on; $("play").textContent = on ? "Pause" : "Play"; }
+function seek(x) { if (!clip) return; t = Math.min(Math.max(x, 0), clip.length); dirty = true; }
+$("play").onclick = () => setPlaying(!playing);
+$("back").onclick = () => { setPlaying(false); seek(Math.round(t * 60 - 1) / 60); };
+$("fwd").onclick = () => { setPlaying(false); seek(Math.round(t * 60 + 1) / 60); };
+$("scrub").addEventListener("input", () => { setPlaying(false); seek(parseFloat($("scrub").value)); });
+$("speed").addEventListener("change", (e) => { speed = parseFloat(e.target.value); });
+document.addEventListener("keydown", (e) => {
+  if (e.code === "Space") { e.preventDefault(); setPlaying(!playing); }
+  else if (e.code === "ArrowLeft") { setPlaying(false); seek(Math.round(t * 60 - 1) / 60); }
+  else if (e.code === "ArrowRight") { setPlaying(false); seek(Math.round(t * 60 + 1) / 60); }
+});
+window.addEventListener("resize", () => { dirty = true; });
+
+function frame(now) {
+  const dt = Math.min((now - last) / 1000, 0.1); last = now;
+  if (clip && playing && clip.length > 0) { t += dt * speed; if (t > clip.length + (clip.loop ? 0 : 0.35)) t = 0; dirty = true; }  // short hold so a one-shot's last pose reads
+  if (dirty && rig) {
+    const tt = clip ? Math.min(t, clip.length) : -1, W = solve(tt);
+    for (const n in boxes) boxes[n].matrix.copy(W[n]);
+    aim(); renderer.render(scene, cam);
+    if (clip) { $("scrub").value = tt.toFixed(3); $("time").textContent = tt.toFixed(3) + " / " + clip.length.toFixed(3) + " s · f" + Math.round(tt * 60); }
+    dirty = false;
+  }
+  requestAnimationFrame(frame);
+}
+
+// ---------- called from JoshSpoofer ----------
+window.setTheme = function (th) {
+  for (const k of ["bg", "card", "border", "text", "dim", "accent"]) document.documentElement.style.setProperty("--" + k, th[k]);
+  renderer.setClearColor(new THREE.Color(th.bg), 1); INK = new THREE.Color(th.text); dirty = true;
+};
+window.showError = function (name, text) {
+  clip = null; actor.clear(); rig = null; renderer.clear();
+  $("name").textContent = name; $("info").textContent = ""; $("time").textContent = ""; $("msg").textContent = text; $("msg").style.display = "flex";
+};
+window.loadAnim = function (name, a) {
+  const keys = Object.keys(a.joints);
+  buildRig(keys.some((k) => /UpperTorso|LowerTorso/.test(k)) ? R15 : R6);
+  tracks = {};
+  for (const k of keys) tracks[k] = a.joints[k].map(([time, c, style, dir]) => {
+    const p = new V3(), q = new Q(); cf(c).decompose(p, q, new V3()); return { t: time, p, q, style, dir };
+  });
+  const known = new Set(motors.map((m) => m.key)), extra = keys.filter((k) => !known.has(k));
+  clip = { length: a.length, loop: a.loop };
+  $("name").textContent = name;
+  $("info").textContent = (rig === R15 ? "R15" : "R6") + " · " + a.length.toFixed(3) + " s · " + (a.loop ? "looped" : "one-shot") +
+    (extra.length ? " · not shown: " + extra.map((k) => k.split(">")[1]).join(", ") : "");
+  $("msg").style.display = "none";
+  $("scrub").max = a.length.toFixed(3);
+  t = 0; setPlaying(true); dirty = true;
+};
+requestAnimationFrame(frame);
+</script>
+</body></html>

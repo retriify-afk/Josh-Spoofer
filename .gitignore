@@ -1,0 +1,11 @@
+# Your logins and settings: never commit these
+accounts.json
+config.json
+cookie.txt
+api-key.txt
+*.lnk
+
+# Output and caches
+Exports/
+__pycache__/
+*.pyc
