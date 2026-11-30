@@ -9,3 +9,4 @@ api-key.txt
 Exports/
 __pycache__/
 *.pyc
+error.log

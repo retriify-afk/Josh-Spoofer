@@ -7,6 +7,13 @@ import sys
 import threading
 import time
 
+if sys.stderr is None:  # pythonw has no console: keep startup errors and crashes in a file instead of losing them
+    import faulthandler
+    sys.stdout = sys.stderr = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "error.log"), "a",
+                                   buffering=1, encoding="utf-8")
+    faulthandler.enable(sys.stderr)
+    print(time.strftime("--- start %Y-%m-%d %H:%M:%S"))
+
 from PySide6.QtCore import QObject, QProcess, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QColorDialog, QComboBox, QDialog,
