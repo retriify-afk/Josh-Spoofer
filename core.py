@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlparse
 
 import anim
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 BRIDGE_HEADER = "X-Josh-Spoofer"
 UA = "JoshSpoofer/1.0"
 KINDS = ("Animation", "Sound", "Mesh")
