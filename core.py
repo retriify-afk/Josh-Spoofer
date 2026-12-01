@@ -14,6 +14,8 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+import anim
+
 VERSION = "1.0.0"
 BRIDGE_HEADER = "X-Josh-Spoofer"
 UA = "JoshSpoofer/1.0"
@@ -295,7 +297,7 @@ def validate_job(req):
     types = req.get("types") or list(KINDS)
     return {"action": req["action"], "items": items, "types": [t for t in types if t in KINDS],
             "placeIds": [int(p) for p in [req.get("placeId"), *(req.get("placeIds") or [])] if str(p).isdigit() and int(p)],
-            "label": str(req.get("label") or "Studio")[:80]}
+            "label": str(req.get("label") or "Studio")[:80], "place": str(req.get("place") or "")[:100]}
 
 
 class Job:
@@ -426,9 +428,29 @@ class Bridge:
 
         new_of = {p["oldId"]: p["newId"] for p in job.pairs}
         if r["action"] != "reupload" and downloaded:
-            entries = [(it, downloaded[it["id"]]) for it in r["items"] if it["id"] in downloaded]
-            paths = plan_paths([(it["path"], d[1]) for it, d in entries], s["export_dir"], s["keep_hierarchy"])
-            for (it, (data, _, _)), fp in zip(entries, paths):
+            fmt = s.get("anim_format", "rbxm")  # rbxm, json or both
+            as_json, entries = {}, []  # entries: (item, bytes, ext)
+            for it in r["items"]:
+                if it["id"] not in downloaded:
+                    continue
+                data, ext, kind = downloaded[it["id"]]
+                if kind == "Animation" and fmt != "rbxm":
+                    if it["id"] not in as_json:
+                        try:
+                            d = anim.to_vfx_json(data, "/".join(it["path"]), r["place"],
+                                                 time.strftime("JoshSpoofer download %Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                                                 {"assetId": it["id"]})
+                            as_json[it["id"]] = json.dumps(d, separators=(",", ":")).encode()
+                        except Exception as e:  # can't read it: keep the .rbxm so nothing is lost
+                            as_json[it["id"]] = None
+                            job.errors.append(f"{it['id']}: JSON export: {e} (saved the .rbxm instead)")
+                    if as_json[it["id"]]:
+                        entries.append((it, as_json[it["id"]], ".json"))
+                        if fmt == "json":
+                            continue
+                entries.append((it, data, ext))
+            paths = plan_paths([(it["path"], ext) for it, _, ext in entries], s["export_dir"], s["keep_hierarchy"])
+            for (it, data, _), fp in zip(entries, paths):
                 try:
                     os.makedirs(os.path.dirname(fp), exist_ok=True)
                     with open(fp, "wb") as f:

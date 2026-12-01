@@ -107,6 +107,7 @@ DEFAULTS = {
     "api_key_file": _existing(os.path.join(OLD, "api-key.txt")),
     "export_dir": os.path.join(HERE, "Exports"),
     "keep_hierarchy": True,
+    "anim_format": "rbxm",  # how exported animations are saved: rbxm, json or both
     "save_map": True,
     "map_dir": os.path.join(HERE, "Exports", "_ID maps"),
     "theme": dict(PRESETS["Midnight"]),
@@ -540,6 +541,17 @@ class Window(QMainWindow):
         box.currentIndexChanged.connect(lambda i: self.set("keep_hierarchy", i == 0))
         box.setMaximumWidth(360)
         v.addWidget(box)
+        self.heading(v, "Animation format", "JSON is the claude-vfx/1 format: the KeyframeSequence nested as in "
+                                            "Studio (Keyframes > Poses with CFrame and easing). Spoofing always "
+                                            "uploads the original file.")
+        fmts = [("rbxm", "Roblox file (.rbxm)"), ("json", "JSON (.json)"), ("both", "Both (.rbxm + .json)")]
+        anim_box = QComboBox()
+        for key, text in fmts:
+            anim_box.addItem(text, key)
+        anim_box.setCurrentIndex(max(anim_box.findData(self.cfg["anim_format"]), 0))
+        anim_box.currentIndexChanged.connect(lambda i: self.set("anim_format", anim_box.itemData(i)))
+        anim_box.setMaximumWidth(360)
+        v.addWidget(anim_box)
         self.heading(v, "ID map", "A JSON of old → new IDs with each asset's Studio path and saved file")
         save_map = QCheckBox("Save an ID map after every job")
         save_map.setChecked(self.cfg["save_map"])

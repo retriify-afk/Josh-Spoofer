@@ -62,6 +62,20 @@ is saved as `RootFolder\Anim1.rbxm` and `RootFolder\Folder2\Anim3.rbxm`. You can
 instead on the **Export** page. Animations save as `.rbxm`, meshes as `.mesh`, and sounds in the format Roblox
 stores them in (`.ogg`, `.mp3`, `.wav`, `.flac`).
 
+On the **Export** page, **Animation format** can save animations as JSON instead of (or as well as)
+`.rbxm`. The JSON uses the **`claude-vfx/1`** format (the same one `rbxl_read.py` and `vfx_save.luau`
+write), so the VFX Library tools can load it:
+
+- A header: `format`, `source` (the Studio path), `place` (the Studio place name), `savedAt`, `stats`
+  (instance counts) and `extra` (`{"assetId": …}`).
+- `tree`: a straight copy of the KeyframeSequence, nested as Studio nests it. Each node is
+  `{"c": class, "n": name, "p": properties, "k": children}`: KeyframeSequence (Loop, Priority,
+  AuthoredHipHeight) → each Keyframe (Time) → Pose HumanoidRootPart → Torso (R6) or LowerTorso (R15) →
+  the limbs. A Pose stores `"CFrame": ["CF", [x, y, z, r00 … r22]]` and its easing as `["EV", n]`.
+- Floats are rounded to 6 significant digits, and Pose defaults (Weight 1, Linear, In) are left out.
+
+Curve animations can't be converted yet; those are saved as `.rbxm` and the log says so.
+
 Each job can also write an **ID map**: a JSON of old → new IDs with each asset's Studio path and saved file.
 
 ### Accounts

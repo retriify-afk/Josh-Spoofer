@@ -111,6 +111,16 @@ def main():
     rows = json.load(open(os.path.join(settings["map_dir"], maps[0])))
     assert len(rows) == 5 and all(r["newId"] and r["files"] for r in rows), rows
     assert len(bridge.anim_bytes) == 5  # kept for the animation preview
+
+    # JSON animation export: the fake bytes can't be decoded, so the .rbxm is kept and the error reported
+    settings.update(anim_format="json", export_dir=os.path.join(tmp, "out_json"), save_map=False)
+    jid = call("POST", "/job", {"action": "export", "items": items[:1], "label": "J"})["jobId"]
+    for _ in range(100):
+        st = call("GET", f"/job/{jid}")
+        if st["status"] != "running":
+            break
+        time.sleep(0.05)
+    assert st["status"] == "done" and st["files"] == 1 and "JSON export" in st["errors"][0], st
     srv.shutdown()
 
     # animation preview decoder pieces (a real file is checked by hand against Studio)

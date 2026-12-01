@@ -620,6 +620,7 @@ local function run(action, scope)
 		placeId = game.PlaceId,
 		placeIds = extraPlaceIds(),
 		label = scope == "game" and game.Name or roots[1].Name,
+		place = game.Name,
 	})
 	if not res then
 		busy = false

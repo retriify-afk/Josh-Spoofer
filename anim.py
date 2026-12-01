@@ -104,7 +104,7 @@ def read_rbxm(data):
                 refs.append(acc)
             classes[cid] = refs
             for r in refs:
-                inst[r] = {"class": cname, "props": {}, "parent": None}
+                inst[r] = {"class": cname, "props": {}, "types": {}, "parent": None, "children": []}
         elif name == b"PROP":
             cid, sl = struct.unpack_from("<iI", body, 0)
             pname = body[8:8 + sl].decode("utf-8", "replace")
@@ -126,6 +126,11 @@ def read_rbxm(data):
                 vals = [_zigzag(v) for v in _interleaved(body, q, n)]
             elif ptype == 0x04:  # Float32
                 vals = [_rbxfloat(v) for v in _interleaved(body, q, n)]
+            elif ptype == 0x05:  # Float64
+                vals = list(struct.unpack_from(f"<{n}d", body, q))
+            elif ptype == 0x1B:  # Int64 (IntValue.Value): 8 interleaved big-endian byte planes, zigzag
+                planes = [body[q + k * n:q + (k + 1) * n] for k in range(8)]
+                vals = [_zigzag(int.from_bytes(bytes(pl[i] for pl in planes), "big")) for i in range(n)]
             elif ptype == 0x12:  # Enum
                 vals = _interleaved(body, q, n)
             elif ptype == 0x0E:  # Vector3
@@ -158,6 +163,7 @@ def read_rbxm(data):
             if vals is not None:
                 for r, v in zip(refs, vals):
                     inst[r]["props"][pname] = v
+                    inst[r]["types"][pname] = ptype
         elif name == b"PRNT":
             n, = struct.unpack_from("<I", body, 1)
             kids, par, acc = [], [], 0
@@ -171,7 +177,65 @@ def read_rbxm(data):
             for k, pr in zip(kids, par):
                 if k in inst:
                     inst[k]["parent"] = pr if pr in inst else None
+                    if pr in inst:
+                        inst[pr]["children"].append(k)
     return inst
+
+
+def _slim(o):
+    """Like the vault's rbxl_read.py: floats to 6 significant digits, Pose defaults dropped."""
+    if isinstance(o, float):
+        if o == 0 or o != o or o in (float("inf"), float("-inf")):
+            return o
+        r = float(f"{o:.6g}")
+        return 0.0 if abs(r) < 1e-6 else r
+    if isinstance(o, list):
+        return [_slim(x) for x in o]
+    if isinstance(o, dict):
+        if o.get("c") == "Pose" and "p" in o:
+            p = o["p"]
+            if p.get("Weight") == 1.0:
+                p.pop("Weight")
+            for k in ("EasingStyle", "EasingDirection"):
+                if p.get(k) == ["EV", 0]:
+                    p.pop(k)
+        return {k: _slim(v) for k, v in o.items()}
+    return o
+
+
+# internal properties rbxl_read.py leaves out (shortcut: attributes are dropped too, not written as "a")
+_VFX_DROP = {"Name", "Tags", "AttributesSerialize", "SourceAssetId", "UniqueId", "HistoryId", "Capabilities",
+             "DefinesCapabilities"}
+
+
+def to_vfx_json(data, source, place, saved_at, extra=None):
+    """Animation bytes -> the vault's claude-vfx/1 JSON (what rbxl_read.py / vfx_save.luau write):
+    the KeyframeSequence tree nested as in Studio, {"c": class, "n": name, "p": props, "k": children}."""
+    inst = read_rbxm(data)
+    seqs = [r for r, i in inst.items() if i["class"] == "KeyframeSequence"]
+    if not seqs:
+        decode(data)  # raises the same clear error (curve animation / no KeyframeSequence)
+    stats = {}
+
+    def node(ref):
+        i = inst[ref]
+        stats[i["class"]] = stats.get(i["class"], 0) + 1
+        n = {"c": i["class"], "n": i["props"].get("Name", "?"), "p": {}}
+        for k, v in i["props"].items():
+            t = i["types"][k]
+            if k in _VFX_DROP or t == 0x13:  # referents can't point outside the file
+                continue
+            n["p"][k] = (["CF", v] if t in (0x10, 0x11) else ["EV", v] if t == 0x12
+                         else ["V3", *v] if t == 0x0E else v)
+        kids = [node(c) for c in i["children"]]
+        if kids:
+            n["k"] = kids
+        return n
+
+    tree = node(seqs[0])
+    return _slim({"format": "claude-vfx/1", "source": source, "place": place, "savedAt": saved_at,
+                  "pivot": ["CF", [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]], "stats": stats, "assets": {},
+                  "extra": extra, "tree": tree})
 
 
 def decode(data):
