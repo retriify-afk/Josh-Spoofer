@@ -70,7 +70,7 @@ local widget = plugin:CreateDockWidgetPluginGui(
 widget.Title = "JoshSpoofer"
 
 local toolbar = plugin:CreateToolbar("JoshSpoofer")
-local toggleButton = toolbar:CreateButton("JoshSpoofer", "Show / hide JoshSpoofer", "rbxassetid://109870401893910")
+local toggleButton = toolbar:CreateButton("JoshSpoofer", "Show / hide JoshSpoofer", "rbxassetid://134678984421739")
 toggleButton.ClickableWhenViewportHidden = true
 toggleButton.Click:Connect(function()
 	widget.Enabled = not widget.Enabled
