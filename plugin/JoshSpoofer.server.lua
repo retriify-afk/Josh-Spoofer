@@ -602,6 +602,12 @@ local function run(action, scope)
 		return
 	end
 	local items, refs, skipped = collect(roots)
+	if scope == "game" then
+		-- whole game: exports go in <game name>\Workspace\..., not straight into the export folder
+		for _, it in items do
+			table.insert(it.path, 1, game.Name)
+		end
+	end
 	if #items == 0 then
 		log("No asset ids found in " .. (scope == "game" and "the game." or "the selection."), true)
 		for _, why in skipped do
